@@ -10,7 +10,7 @@ Modules:
     framing      byte stream -> JSON messages
     state        merged values and tables (AdlarState)
     client       reconnecting TCP client (AdlarClient)
-    discovery    probe a host, search a subnet for the module
+    discovery    probe a host, search a network for modules
     fields       meaning of the fields (temperatures, power, faults, ...)
     calibration  temperature sensor calibration, energy integration
     monitoring   low-flow and fault tracking
@@ -25,13 +25,13 @@ from . import fields, history
 from .archive import RawLogger
 from .calibration import CAL_AUTO, CAL_MANUAL, CAL_MIN_SAMPLES, Calibration, EnergyIntegrator
 from .client import STALE_AFTER, STATUSES, AdlarClient
-from .discovery import find_module, probe, subnet_candidates
+from .discovery import find_module, network_candidates, probe, scan, subnet_candidates
 from .framing import StreamParser
 from .monitoring import FaultChange, FaultTracker, LowFlowTracker
 from .processor import BurstProcessor
 from .state import AdlarState, to_signed16
 
-__version__ = "0.8.7"
+__version__ = "0.8.8"
 
 __all__ = [
     "CAL_AUTO",
@@ -52,8 +52,10 @@ __all__ = [
     "__version__",
     "fields",
     "find_module",
+    "network_candidates",
     "history",
     "probe",
+    "scan",
     "subnet_candidates",
     "to_signed16",
 ]

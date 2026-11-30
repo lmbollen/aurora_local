@@ -79,14 +79,26 @@ integration was connected.
 ## Setup
 
 1. **Settings → Devices & services → Add integration → Aurora Local**.
-2. Enter the module's IP address as **Host**; leave **Port** at **8899**.
-3. Wait: setup can take **up to 2 minutes** while it waits for the heat pump
-   to identify itself.
+2. Choose how to find the module:
+   - **Search the network**: Home Assistant checks port 8899 on the
+     networks it is on (up to 1,022 addresses each) and lists every heat
+     pump module that answers, by IP address and device key. Pick yours.
+     It is then also found again automatically if its address changes.
+   - **Enter the IP address**: type the module's address as **Host**;
+     leave **Port** at **8899**.
+3. Wait: either way can take **up to 2 minutes** while the heat pump
+   identifies itself (it reports about every 1½ minutes).
+
+Searching only connects and listens, never sends, but other devices that use
+port 8899 (such as solar loggers) or network security tools may notice it.
+You can switch between automatic and a fixed address later under
+**Configure → Connection** (see [Connection](#connection)).
 
 | Setup message | What it means |
 |---|---|
 | *Could not connect, or the module closed the connection* | Wrong IP address, or another program is connected to the module (it accepts only a few connections). Check the address, close other tools, try again. |
 | *Connected, but the heat pump sent no data within 2 minutes* | Something answered on that address but no heat pump data arrived. Check that the heat pump is powered, wait a minute and try again. |
+| *No heat pump found* (after a search) | No new module answered on port 8899 in Home Assistant's networks: it may be on another network (VLAN), off, or another program is connected to it. Search again, or enter the IP address. |
 
 ### Coming from `adlar_castra`
 
@@ -118,8 +130,9 @@ they were. Automations that use the `adlar_castra_*` events or the
   normal (see [What you see](#what-you-see)).
 - The automatic temperature correction needs the heat pump to stand still
   for a while first (see [Temperature calibration](#temperature-calibration)).
-- Want alerts? Turn on **Show notifications** under **Configure** (the gear
-  icon on the integration's page), or use the [events](#alerts).
+- Want alerts? Turn on **Show notifications** under **Configure →
+  Settings** (the gear icon on the integration's page), or use the
+  [events](#alerts).
 
 ## What you see
 
@@ -212,7 +225,7 @@ The binary sensors above (**Fault**, **Low flow warning**, **Receiving
 data**) and the events below always work. In addition, the integration can
 show **notifications** (the bell in the sidebar); they're **off by
 default**. Turn them on with **Show notifications** under **Settings →
-Devices & services → Aurora Local → Configure**. You then get one when:
+Devices & services → Aurora Local → Configure → Settings**. You then get one when:
 
 - **No data for 5 minutes**: "Heat pump offline". It disappears by itself
   when data comes back.
@@ -277,20 +290,24 @@ of the next attempt in its attributes.
 - The module accepts only a few connections at a time. If setup fails, close
   other tools connected to port 8899.
 
-**If the module changes IP address** (without a DHCP reservation):
+**Connection: automatic or a fixed address.** Under **Settings → Devices &
+services → Aurora Local → Configure → Connection**:
 
-- Set the new address yourself: **Settings → Devices & services → Aurora
-  Local → ⋮ → Reconfigure**. The integration checks it's the same heat pump.
-- Or press **Reconnect now** while it's failing: the next failed attempt
-  then searches once for the module (see below).
-- Or turn on **Search the network when the module's address changes** under
-  **Configure** (off by default): after 3 failed attempts, at most every 10
-  minutes, the integration checks the other addresses in the module's range
-  (e.g. 192.168.1.1–254) on port 8899 and recognises your heat pump by its
-  device ID. It only connects and listens, never sends, but other devices
-  that use port 8899 (such as solar loggers) or network security tools may
-  notice it. The search only covers private IPv4 networks (/24), not a
-  hostname.
+- **Automatic**: searches Home Assistant's networks for your heat pump (by
+  its device key) right away and switches to the address it finds. After
+  that, whenever the module stops answering (3 failed attempts, at most every
+  10 minutes) it searches the other addresses in the module's range (e.g.
+  192.168.1.1–254) on port 8899. This is the default for a heat pump added
+  by searching.
+- **Fixed IP address**: enter the address; the integration checks it's the
+  same heat pump and only ever uses that address. Best with a DHCP
+  reservation in your router. This is the default for a heat pump added by
+  IP address.
+
+Searching only connects and listens, never sends, but other devices that use
+port 8899 (such as solar loggers) or network security tools may notice it.
+**⋮ → Reconfigure** also changes a fixed address, and **Reconnect now**
+while it's failing searches once (see below).
 
 ## Temperature calibration
 
@@ -358,7 +375,7 @@ retention period), that counter's history is left as it is.
   `config/aurora_local_raw/<device ID>/`, one file per day (UTC), compressed
   after the day ends (about 0.5 MB per day). It's used for the first
   calibration and for rebuilding history. Set how many days to keep
-  (default 30, plus the current day) or turn it off under **Configure**.
+  (default 30, plus the current day) or turn it off under **Configure → Settings**.
   Turning it off doesn't delete existing files.
 - Settings, calibration and counters are remembered in Home Assistant's
   storage folder (`.storage/aurora_local.*`).

@@ -1,15 +1,24 @@
 {
   "domain": "aurora_local",
   "name": "Aurora Local (Adlar Castra heat pump)",
-  "after_dependencies": ["recorder"],
-  "categories": ["climate.heat_pumps_air_conditioning"],
-  "codeowners": ["@lmbollen"],
+  "after_dependencies": [
+    "recorder"
+  ],
+  "categories": [
+    "climate.heat_pumps_air_conditioning"
+  ],
+  "codeowners": [
+    "@lmbollen"
+  ],
   "config_flow": true,
-  "dependencies": ["repairs"],
+  "dependencies": [
+    "network",
+    "repairs"
+  ],
   "documentation": "https://github.com/lmbollen/aurora_local",
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/lmbollen/aurora_local/issues",
   "requirements": [],
-  "version": "0.8.7"
+  "version": "0.8.8"
 }

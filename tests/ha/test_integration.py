@@ -29,6 +29,8 @@ def _state(key: str = DEVICE_KEY) -> AdlarState:
 
 async def test_user_flow_creates_entry(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "manual"})
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "manual"
     with patch("custom_components.aurora_local.config_flow.probe", return_value=_state()):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
@@ -39,6 +41,7 @@ async def test_user_flow_creates_entry(hass: HomeAssistant) -> None:
 
 async def test_user_flow_cannot_connect(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "manual"})
     with patch("custom_components.aurora_local.config_flow.probe", side_effect=ConnectionError):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
     assert result["type"] is FlowResultType.FORM
@@ -117,4 +120,4 @@ async def test_takeover_of_adlar_castra_entry(hass: HomeAssistant, hass_storage)
 
     # Adding the integration again is a normal setup, not another takeover
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    assert result["step_id"] == "manual"
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["discover", "manual"]

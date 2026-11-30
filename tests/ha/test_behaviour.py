@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
@@ -116,17 +117,105 @@ async def test_fault_code_unknown_before_fault_data(hass: HomeAssistant) -> None
     assert _state(hass, "fault_code").state == "unknown"
 
 
-async def test_options_flow_has_scan_toggle_and_reloads(hass: HomeAssistant) -> None:
+ADAPTERS = [{"name": "eth0", "enabled": True, "auto": True, "default": True, "index": 1, "ipv6": [],
+             "ipv4": [{"address": "192.0.2.5", "network_prefix": 24}]}]
+
+
+async def _until_done(flows, result):
+    """Follow a flow through its progress screens."""
+    for _ in range(5):
+        if result["type"] not in (FlowResultType.SHOW_PROGRESS, FlowResultType.SHOW_PROGRESS_DONE):
+            return result
+        await asyncio.sleep(0)
+        result = await flows.async_configure(result["flow_id"])
+    return result
+
+
+async def test_options_settings(hass: HomeAssistant) -> None:
     entry = await _setup(hass)
     assert entry.runtime_data.client._auto_rediscover is False  # opt-in
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["connection", "settings"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_NOTIFY: False, CONF_SCAN: True, "raw_log": False, "retention_days": 30}
-    )
+        result["flow_id"], {CONF_NOTIFY: True, "raw_log": False, "retention_days": 30})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options[CONF_NOTIFY] is True and entry.state is ConfigEntryState.LOADED
+
+
+async def test_options_connection_automatic_search(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    flows = hass.config_entries.options
+    result = await flows.async_init(entry.entry_id)
+    result = await flows.async_configure(result["flow_id"], {"next_step_id": "connection"})
+    assert result["step_id"] == "connection"
+    with (
+        patch("custom_components.aurora_local.config_flow.network.async_get_adapters", AsyncMock(return_value=ADAPTERS)),
+        patch("custom_components.aurora_local.config_flow.find_module", AsyncMock(return_value="192.0.2.77")) as fm,
+    ):
+        result = await flows.async_configure(result["flow_id"], {"address_mode": "auto"})
+        result = await _until_done(flows, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    assert fm.call_args.args[0] == DEVICE_KEY and "192.0.2.77" in fm.call_args.args[1]
+    await hass.async_block_till_done()
+    assert entry.data["host"] == "192.0.2.77" and entry.options[CONF_SCAN] is True
     assert entry.runtime_data.client._auto_rediscover is True
+
+    result = await flows.async_init(entry.entry_id)
+    result = await flows.async_configure(result["flow_id"], {"next_step_id": "connection"})
+    with (
+        patch("custom_components.aurora_local.config_flow.network.async_get_adapters", AsyncMock(return_value=ADAPTERS)),
+        patch("custom_components.aurora_local.config_flow.find_module", AsyncMock(return_value=None)),
+    ):
+        result = await flows.async_configure(result["flow_id"], {"address_mode": "auto"})
+        result = await _until_done(flows, result)
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "not_found"
+    assert entry.data["host"] == "192.0.2.77"
+
+
+async def test_options_connection_fixed_address(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, options={**OPTIONS, CONF_SCAN: True})
+    flows = hass.config_entries.options
+    other, same = AdlarState(), AdlarState()
+    other.device_key, same.device_key = "112233445566", DEVICE_KEY
+    result = await flows.async_init(entry.entry_id)
+    result = await flows.async_configure(result["flow_id"], {"next_step_id": "connection"})
+    result = await flows.async_configure(result["flow_id"], {"address_mode": "manual", "host": ""})
+    assert result["errors"] == {"host": "host_required"}
+    with patch("custom_components.aurora_local.config_flow.probe", AsyncMock(return_value=other)):
+        result = await flows.async_configure(result["flow_id"], {"address_mode": "manual", "host": "192.0.2.30", "port": 8899})
+    assert result["errors"] == {"base": "wrong_device"}
+    with patch("custom_components.aurora_local.config_flow.probe", AsyncMock(return_value=same)):
+        result = await flows.async_configure(result["flow_id"], {"address_mode": "manual", "host": "192.0.2.30", "port": 8899})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.data["host"] == "192.0.2.30" and entry.options[CONF_SCAN] is False
+    assert entry.runtime_data.client._auto_rediscover is False
+
+
+async def test_setup_by_network_search(hass: HomeAssistant) -> None:
+    from homeassistant import config_entries
+
+    flows = hass.config_entries.flow
+    result = await flows.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["discover", "manual"]
+    adapters = patch("custom_components.aurora_local.config_flow.network.async_get_adapters",
+                     AsyncMock(return_value=ADAPTERS))
+    with adapters, patch("custom_components.aurora_local.config_flow.scan", AsyncMock(return_value={})):
+        result = await flows.async_configure(result["flow_id"], {"next_step_id": "discover"})
+        result = await _until_done(flows, result)
+    assert result["type"] is FlowResultType.MENU and result["step_id"] == "none_found"
+    with adapters, patch("custom_components.aurora_local.config_flow.scan",
+                         AsyncMock(return_value={"192.0.2.40": DEVICE_KEY})) as sc:
+        result = await flows.async_configure(result["flow_id"], {"next_step_id": "discover"})
+        result = await _until_done(flows, result)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "pick"
+    assert "192.0.2.5" not in sc.call_args.args[0] and len(sc.call_args.args[0]) == 253
+    result = await flows.async_configure(result["flow_id"], {"host": "192.0.2.40"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {"host": "192.0.2.40", "port": 8899} and result["options"] == {CONF_SCAN: True}
+    await hass.async_block_till_done()
 
 
 async def test_reconfigure(hass: HomeAssistant) -> None:
@@ -153,6 +242,7 @@ async def test_reconfigure(hass: HomeAssistant) -> None:
 
 async def test_no_data_error(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "manual"})
     with patch("custom_components.aurora_local.config_flow.probe", AsyncMock(side_effect=TimeoutError)):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
     assert result["errors"] == {"base": "no_data"}
