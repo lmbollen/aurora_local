@@ -139,7 +139,9 @@ a.pill { text-decoration: none; }
         <option value="up">Module → cloud</option>
         <option value="down">Cloud → module</option>
       </select>
-      <input id="f-text" type="search" placeholder="Filter topic or payload (e.g. temp_out, fixtime)">
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer" title="Hide messages whose format is known and reviewed, and the proxy's own replies">
+        <input type="checkbox" id="f-known"> Hide recognised</label>
+      <input id="f-text" type="search" placeholder="Filter topic, payload or format id (e.g. temp_out, fixtime)">
       <button id="b-pause">Pause</button>
       <button id="b-clear">Clear</button>
     </div>
@@ -149,6 +151,7 @@ a.pill { text-decoration: none; }
         <tbody id="feed"></tbody>
       </table>
       <div id="feed-empty" class="empty">Waiting for messages…</div>
+      <div id="feed-hidden" class="hint"></div>
     </div>
   </section>
 
@@ -238,6 +241,8 @@ async function refreshFormats() {
   try {
     const f = await (await fetch("api/formats")).json();
     formats = f.formats;
+    fmtById = Object.fromEntries(formats.map((e) => [e.id, e]));
+    renderFeed();
     setPill($("pill-formats"), f.new ? "warn" : "ok", f.new ? `${f.new} new format${f.new > 1 ? "s" : ""}` : `${f.known} formats`);
     renderFormats();
   } catch (e) {}
@@ -293,10 +298,13 @@ async function refreshLogs() {
   } catch (e) {}
 }
 
+let fmtById = {};
+// Recognised: the proxy's own replies, or a known format that has been reviewed (not flagged as new).
+const recognised = (r) => r.emulated || (r.fmt && fmtById[r.fmt] && !fmtById[r.fmt].new);
 function matches(r) {
   const dir = $("f-dir").value, q = $("f-text").value.toLowerCase();
   if (dir && r.dir !== dir) return false;
-  if (q && !(`${r.topic} ${r.payload ?? r.payload_hex}`.toLowerCase().includes(q))) return false;
+  if (q && !(`${r.topic} ${r.payload ?? r.payload_hex} ${r.fmt ?? ""}`.toLowerCase().includes(q))) return false;
   return true;
 }
 
@@ -309,15 +317,19 @@ function rowHtml(r) {
   const text = r.payload ?? r.payload_hex ?? "";
   return `<tr><td class="mono">${fmtClock(r.ts)}</td>`
     + `<td><span class="dir ${r.dir}">${r.dir === "up" ? "▲ up" : "▼ down"}</span>${r.emulated ? ' <span class="ev">(by proxy)</span>' : r.cloud === "offline" ? ' <span class="ev">(offline)</span>' : ""}</td>`
-    + `<td class="mono">${esc(r.topic)}</td>`
+    + `<td class="mono">${esc(r.topic)}${r.fmt && fmtById[r.fmt]?.new ? ' <span class="badge new">NEW</span>' : ""}</td>`
     + `<td class="payload"><div class="pl mono" data-full="${esc(prettyPayload(r))}">${esc(text)}</div></td></tr>`;
 }
 
 const feed = [];
 function renderFeed() {
-  const rows = feed.filter(matches).slice(-MAX_ROWS).reverse();
+  const hide = $("f-known").checked, shown = feed.filter(matches);
+  const rows = (hide ? shown.filter((r) => !recognised(r)) : shown).slice(-MAX_ROWS).reverse();
   $("feed").innerHTML = rows.map(rowHtml).join("");
   $("feed-empty").style.display = rows.length ? "none" : "block";
+  $("feed-empty").textContent = hide && shown.length ? "Only recognised messages so far." : "Waiting for messages…";
+  const n = hide ? shown.length - shown.filter((r) => !recognised(r)).length : 0;
+  $("feed-hidden").textContent = n ? `${n.toLocaleString()} recognised message${n > 1 ? "s" : ""} hidden` : "";
 }
 
 const events = [];
@@ -378,6 +390,12 @@ $("b-pause").onclick = () => {
 };
 $("b-clear").onclick = () => { feed.length = 0; renderFeed(); };
 $("f-dir").onchange = renderFeed;
+// Remember the choice in this browser only; the page works the same without storage.
+try { $("f-known").checked = localStorage.getItem("hideKnown") === "1"; } catch (e) {}
+$("f-known").onchange = () => {
+  try { localStorage.setItem("hideKnown", $("f-known").checked ? "1" : "0"); } catch (e) {}
+  renderFeed();
+};
 $("f-text").oninput = renderFeed;
 $("feed").onclick = (e) => {
   const el = e.target.closest(".pl"); if (!el) return;

@@ -649,7 +649,7 @@ class FormatCatalog:
         return diff
 
     def observe(self, direction: str, topic: str, payload: bytes, ts: str = None, live: bool = True):
-        """Count a message; returns the new entry if its format was not known."""
+        """Count a message; returns (entry, created) where created is True for a format not seen before."""
         shape = message_shape(direction, topic, payload)
         fid = self.shape_id(shape)
         ts = ts or datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -660,7 +660,7 @@ class FormatCatalog:
             e["last_seen"] = ts
             e["example_last"] = example
             self.dirty = True
-            return None
+            return e, False
         e = {"id": fid, "shape": shape, "count": 1, "first_seen": ts, "last_seen": ts,
              "new": live, "note": "", "source": "live" if live else "logs",
              "closest": self._closest(shape) if live else None,
@@ -669,7 +669,7 @@ class FormatCatalog:
         self.dirty = True
         if live:
             self.announce(e)
-        return e
+        return e, True
 
     def announce(self, e: dict):
         s, c = e["shape"], e["closest"]
@@ -956,12 +956,14 @@ class Session:
         t = topic.decode(errors="replace")
         stats.counts[direction] += 1
         stats.last[direction] = time.time()
-        traffic.write("publish", dir=direction, topic=t, qos=qos, retain=bool(flags & 1),
-                      cloud=stats.cloud, **payload_field(payload))
+        fmt = {}
         try:
-            catalog.observe(direction, t, payload)
+            # Before the publish record, so a "format" event precedes the first message of a new format.
+            fmt = {"fmt": catalog.observe(direction, t, payload)[0]["id"]}
         except Exception as e:  # never let bookkeeping break the relay
             log.warning("format catalogue: %s", e)
+        traffic.write("publish", dir=direction, topic=t, qos=qos, retain=bool(flags & 1),
+                      cloud=stats.cloud, **fmt, **payload_field(payload))
         log.debug("%s: %s %s %r", self.peer, direction, t, payload[:200])
         if MIRROR_HOST:
             asyncio.ensure_future(mirror.publish(f"{MIRROR_PREFIX}/{direction}/{t.lstrip('/')}", payload))

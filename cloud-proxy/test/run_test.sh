@@ -36,6 +36,7 @@ echo "== web UI checks: index $(curl -s -o /dev/null -w %{http_code} localhost:1
 FID=$(curl -s localhost:18099/api/formats | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["formats"][0]["id"])')
 echo "== formats: $(curl -s localhost:18099/api/formats | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["known"],"known",d["new"],"new:",[(f["shape"]["dir"],f["shape"]["topic"],f["count"]) for f in d["formats"]])')"
 echo "== format note+ack: $(curl -s -X POST --data-binary 'test note' localhost:18099/api/formats/$FID/note) $(curl -s -X POST localhost:18099/api/formats/all/ack) bad: $(curl -s -o /dev/null -w %{http_code} -X POST localhost:18099/api/formats/nope/ack) $(curl -s -o /dev/null -w %{http_code} localhost:18099/api/formats/$FID/ack)"
+echo "== publishes tagged with a format: $(curl -s 'localhost:18099/api/recent?n=2000' | python3 -c 'import json,sys;r=[x for x in json.load(sys.stdin) if x["event"]=="publish" and not x.get("emulated")];print(sum("fmt" in x for x in r),"of",len(r))')"
 echo "== SSE sample:"; timeout 3 curl -sN localhost:18099/api/events | head -3
 echo "== bad paths: $(curl -s -o /dev/null -w %{http_code} localhost:18099/api/logs/..%2Fetc%2Fpasswd) $(curl -s -o /dev/null -w %{http_code} localhost:18099/api/cloud/offline)"
 docker wait hp-module >/dev/null

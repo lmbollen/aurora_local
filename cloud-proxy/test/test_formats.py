@@ -35,10 +35,12 @@ class Catalog(unittest.TestCase):
         self.assertEqual(proxy.message_shape("up", "t", b"\xff\x00")["kind"], "binary")
 
     def test_discovery_reports_difference_to_closest_known(self):
-        self.assertIsNotNone(self.c.observe("down", CMD, msg("thing.service.post", {"deviceKey": "X", "onoff1": 1})))
-        self.assertIsNone(self.c.observe("down", CMD, msg("thing.service.post", {"deviceKey": "X", "onoff1": 0})))
-        e = self.c.observe("down", CMD, msg("thing.service.post", {"deviceKey": "X", "hot": 1}))
-        self.assertTrue(e["new"])
+        first, created = self.c.observe("down", CMD, msg("thing.service.post", {"deviceKey": "X", "onoff1": 1}))
+        self.assertTrue(created)
+        same, created = self.c.observe("down", CMD, msg("thing.service.post", {"deviceKey": "X", "onoff1": 0}))
+        self.assertEqual((same["id"], same["count"], created), (first["id"], 2, False))
+        e, created = self.c.observe("down", CMD, msg("thing.service.post", {"deviceKey": "X", "hot": 1}))
+        self.assertTrue(created and e["new"])
         self.assertEqual(e["closest"]["added"], ["hot:int"])
         self.assertEqual(e["closest"]["removed"], ["onoff1:int"])
         self.assertEqual(self.c.new_count(), 2)
@@ -60,7 +62,7 @@ class Catalog(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(TMP, "formats.json")))
 
     def test_review_and_reload(self):
-        e = self.c.observe("down", CMD, msg("thing.service.post", {"holiday": 1}))
+        e, _ = self.c.observe("down", CMD, msg("thing.service.post", {"holiday": 1}))
         self.c.review(e["id"], "note", "holiday mode on/off")
         self.c.review("all", "ack")
         with self.assertRaises(KeyError):

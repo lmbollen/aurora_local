@@ -54,6 +54,9 @@ To undo, delete the Pi-hole record. The module then goes straight to the cloud a
   on demand to check that the heat pump keeps streaming.
 - Live traffic feed with direction and text filters (click a payload to
   pretty-print it), event timeline, and traffic log downloads.
+  **Hide recognised** leaves out messages of reviewed formats and the
+  proxy's own replies, so only new formats remain (marked NEW). Every
+  message carries its format id (`fmt`), also in the traffic log.
 
 There is no authentication: keep port 8099 on your LAN.
 
