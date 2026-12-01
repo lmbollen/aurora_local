@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heat Pump Proxy</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5d6673; --border: #dde1e6;
+  --accent: #2563eb; --ok: #16803c; --ok-bg: #e5f5ea; --warn: #b45309; --warn-bg: #fdf0dc;
+  --bad: #b91c1c; --bad-bg: #fde8e8; --up: #7c3aed; --down: #0e7490; --code: #f1f3f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1216; --panel: #171b21; --text: #e6e9ee; --muted: #9aa4b2; --border: #2a3039;
+    --accent: #60a5fa; --ok: #4ade80; --ok-bg: #12301d; --warn: #fbbf24; --warn-bg: #3a2a0c;
+    --bad: #f87171; --bad-bg: #3b1515; --up: #c4b5fd; --down: #67e8f9; --code: #0b0e12;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+h1 { font-size: 17px; margin: 0; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; }
+.pills { display: flex; gap: 8px; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  font-weight: 600; font-size: 13px; background: var(--code); }
+.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.ok { color: var(--ok); background: var(--ok-bg); }
+.warn { color: var(--warn); background: var(--warn-bg); }
+.bad { color: var(--bad); background: var(--bad-bg); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.tile .v { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tile .l { color: var(--muted); font-size: 12px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 860px) { .row { grid-template-columns: 1fr; } }
+button, select, input { font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; }
+button { cursor: pointer; font-weight: 600; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.danger { color: var(--bad); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.feed { max-height: 520px; overflow: auto; }
+.feed td.payload { max-width: 0; width: 55%; }
+.feed .pl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.feed .pl.open { white-space: pre-wrap; word-break: break-all; background: var(--code); padding: 6px; border-radius: 6px; }
+.dir { font-weight: 700; font-size: 12px; }
+.dir.up { color: var(--up); } .dir.down { color: var(--down); }
+.ev { color: var(--muted); }
+.tl { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
+.tl li { padding: 5px 0; border-bottom: 1px solid var(--border); display: flex; gap: 10px; }
+.tl .t { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 140px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.filters input { flex: 1 1 200px; }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.empty { color: var(--muted); padding: 10px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Heat pump cloud proxy</h1>
+  <div class="pills">
+    <span id="pill-module" class="pill">Module …</span>
+    <span id="pill-cloud" class="pill">Cloud …</span>
+    <span id="pill-live" class="pill warn">Live feed connecting</span>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Status</h2>
+    <div class="tiles">
+      <div class="tile"><div class="v" id="t-up">–</div><div class="l">Messages module → cloud</div></div>
+      <div class="tile"><div class="v" id="t-down">–</div><div class="l">Messages cloud → module</div></div>
+      <div class="tile"><div class="v" id="t-lastup">–</div><div class="l">Last message from module</div></div>
+      <div class="tile"><div class="v" id="t-faked">–</div><div class="l">MQTT acks by proxy (cloud away)</div></div>
+      <div class="tile"><div class="v" id="t-emul">–</div><div class="l">Cloud replies emulated</div></div>
+      <div class="tile"><div class="v" id="t-drops">–</div><div class="l">Cloud drops</div></div>
+      <div class="tile"><div class="v" id="t-offline">–</div><div class="l">Total time without cloud</div></div>
+      <div class="tile"><div class="v" id="t-uptime">–</div><div class="l">Proxy uptime</div></div>
+    </div>
+  </section>
+
+  <div class="row">
+    <section class="panel">
+      <h2>Cloud connection</h2>
+      <div class="controls">
+        <button id="b-offline" class="danger">Force offline mode</button>
+        <button id="b-online" class="primary">Resume cloud</button>
+        <button id="b-reconnect">Reconnect now</button>
+      </div>
+      <div class="controls" style="margin-top:12px">
+        <label style="display:flex;gap:8px;align-items:center;cursor:pointer">
+          <input type="checkbox" id="c-emul"> Emulate cloud replies while offline
+        </label>
+        <span id="pill-emul" class="pill">…</span>
+      </div>
+      <p class="hint">With emulation on, the proxy also answers the controller's own messages the way the cloud does:
+        a <span class="mono">post_reply</span> for every message, plus the time for <span class="mono">thing.time.sync</span>.
+        With it off, the proxy only keeps the MQTT connection alive. Switch it off to test whether the heat pump needs these replies.</p>
+      <p class="hint">Offline mode cuts the cloud link while the proxy keeps answering the module, the same as
+        during an internet outage. Use it to check that the heat pump keeps sending data. The vendor app
+        stops updating until you resume.</p>
+      <dl class="kv" id="sessions"></dl>
+    </section>
+    <section class="panel">
+      <h2>Events</h2>
+      <ul class="tl" id="timeline"><li class="empty">No events yet</li></ul>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Live traffic</h2>
+    <div class="filters">
+      <select id="f-dir">
+        <option value="">Both directions</option>
+        <option value="up">Module → cloud</option>
+        <option value="down">Cloud → module</option>
+      </select>
+      <input id="f-text" type="search" placeholder="Filter topic or payload (e.g. temp_out, fixtime)">
+      <button id="b-pause">Pause</button>
+      <button id="b-clear">Clear</button>
+    </div>
+    <div class="feed">
+      <table>
+        <thead><tr><th>Time</th><th>Dir</th><th>Topic</th><th>Payload (click to expand)</th></tr></thead>
+        <tbody id="feed"></tbody>
+      </table>
+      <div id="feed-empty" class="empty">Waiting for messages…</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Traffic logs</h2>
+    <table><thead><tr><th>File</th><th>Size</th></tr></thead><tbody id="logs"></tbody></table>
+    <p class="hint">One JSON object per line: connect/disconnect, cloud online/offline, control actions and every
+      published message with its direction, topic and payload.</p>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const MAX_ROWS = 500;
+let paused = false, buffer = [];
+
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "–";
+const fmtClock = (iso) => new Date(iso).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+const fmtDur = (s) => { if (s == null) return "–"; s = Math.round(s);
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; };
+const ago = (iso) => iso ? fmtDur((Date.now() - new Date(iso)) / 1000) + " ago" : "never";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+function setPill(el, cls, text) { el.className = "pill " + cls; el.textContent = text; }
+
+async function refreshStatus() {
+  try {
+    const s = await (await fetch("api/status")).json();
+    setPill($("pill-module"), s.module_connected ? "ok" : "bad", s.module_connected ? "Module connected" : "Module not connected");
+    if (s.force_offline) setPill($("pill-cloud"), "warn", "Cloud: offline (forced)");
+    else if (s.cloud === "online") setPill($("pill-cloud"), "ok", "Cloud: relaying");
+    else if (s.cloud === "offline") setPill($("pill-cloud"), "bad", "Cloud: unreachable, emulating");
+    else setPill($("pill-cloud"), "", "Cloud: unknown");
+    $("t-up").textContent = s.messages_up.toLocaleString();
+    $("t-down").textContent = s.messages_down.toLocaleString();
+    $("t-lastup").textContent = ago(s.last_up);
+    $("t-faked").textContent = s.faked_acks.toLocaleString();
+    $("t-emul").textContent = (s.emulated_replies ?? 0).toLocaleString();
+    $("c-emul").checked = !!s.emulate_replies;
+    setPill($("pill-emul"), s.emulate_replies ? "ok" : "warn", s.emulate_replies ? "on" : "off");
+    $("t-drops").textContent = s.cloud_drops;
+    $("t-offline").textContent = fmtDur(s.offline_seconds_total);
+    $("t-uptime").textContent = fmtDur(s.uptime_seconds);
+    $("b-offline").disabled = s.force_offline;
+    $("b-online").disabled = !s.force_offline;
+    const kv = [["Cloud host", s.upstream_host], ["Cloud state since", fmtTime(s.cloud_since)],
+                ["Local MQTT mirror", s.mirror || "disabled"]];
+    for (const x of s.sessions) {
+      kv.push(["Module", `${x.client_id} @ ${x.peer} (${x.tls ? "TLS" : "plain"})`],
+              ["Connected since", fmtTime(x.connected_since)],
+              ["Link", x.cloud === "relaying" ? `relaying to ${x.upstream}` : "proxy is answering (no cloud)"]);
+    }
+    $("sessions").innerHTML = kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  } catch (e) {
+    setPill($("pill-cloud"), "bad", "Proxy unreachable");
+  }
+}
+
+async function refreshLogs() {
+  try {
+    const files = await (await fetch("api/logs")).json();
+    $("logs").innerHTML = files.length ? files.map((f) =>
+      `<tr><td><a href="api/logs/${encodeURIComponent(f.name)}">${esc(f.name)}</a></td><td>${(f.bytes / 1024).toFixed(0)} KB</td></tr>`).join("")
+      : `<tr><td colspan="2" class="empty">No logs yet</td></tr>`;
+  } catch (e) {}
+}
+
+function matches(r) {
+  const dir = $("f-dir").value, q = $("f-text").value.toLowerCase();
+  if (dir && r.dir !== dir) return false;
+  if (q && !(`${r.topic} ${r.payload ?? r.payload_hex}`.toLowerCase().includes(q))) return false;
+  return true;
+}
+
+function prettyPayload(r) {
+  if (r.payload_hex) return r.payload_hex;
+  try { return JSON.stringify(JSON.parse(r.payload), null, 1); } catch (e) { return r.payload; }
+}
+
+function rowHtml(r) {
+  const text = r.payload ?? r.payload_hex ?? "";
+  return `<tr><td class="mono">${fmtClock(r.ts)}</td>`
+    + `<td><span class="dir ${r.dir}">${r.dir === "up" ? "▲ up" : "▼ down"}</span>${r.emulated ? ' <span class="ev">(by proxy)</span>' : r.cloud === "offline" ? ' <span class="ev">(offline)</span>' : ""}</td>`
+    + `<td class="mono">${esc(r.topic)}</td>`
+    + `<td class="payload"><div class="pl mono" data-full="${esc(prettyPayload(r))}">${esc(text)}</div></td></tr>`;
+}
+
+const feed = [];
+function renderFeed() {
+  const rows = feed.filter(matches).slice(-MAX_ROWS).reverse();
+  $("feed").innerHTML = rows.map(rowHtml).join("");
+  $("feed-empty").style.display = rows.length ? "none" : "block";
+}
+
+const events = [];
+function eventText(r) {
+  if (r.event === "cloud") return r.state === "online" ? "Cloud connected, relaying" : "Cloud lost, proxy answering the module";
+  if (r.event === "connect") return `Module connected (${r.client_id}, ${r.tls ? "TLS" : "plain"}, ${r.protocol})`;
+  if (r.event === "disconnect") return `Module disconnected (${r.peer})`;
+  if (r.event === "control") return ({force_offline: "Offline mode forced from web UI", resume_cloud: "Cloud resumed from web UI",
+    emulation_on: "Cloud reply emulation switched on", emulation_off: "Cloud reply emulation switched off"})[r.action] || r.action;
+  return r.event;
+}
+function renderEvents() {
+  $("timeline").innerHTML = events.length ? events.slice(-200).reverse().map((r) =>
+    `<li><span class="t">${fmtTime(r.ts)}</span><span>${esc(eventText(r))}</span></li>`).join("")
+    : `<li class="empty">No events yet</li>`;
+}
+
+function ingest(r, render = true) {
+  if (r.event === "publish") {
+    feed.push(r); if (feed.length > 5000) feed.splice(0, feed.length - 5000);
+  } else {
+    events.push(r);
+    if (render) { renderEvents(); refreshStatus(); }
+  }
+}
+
+async function start() {
+  const recent = await (await fetch("api/recent?n=2000")).json();
+  recent.forEach((r) => ingest(r, false));
+  renderFeed(); renderEvents();
+  const es = new EventSource("api/events");
+  es.onopen = () => setPill($("pill-live"), "ok", "Live");
+  es.onerror = () => setPill($("pill-live"), "warn", "Live feed reconnecting");
+  es.onmessage = (m) => {
+    const r = JSON.parse(m.data);
+    if (paused && r.event === "publish") { buffer.push(r); $("b-pause").textContent = `Resume (${buffer.length} new)`; return; }
+    ingest(r);
+    if (r.event === "publish") renderFeed();
+  };
+}
+
+async function post(action) {
+  await fetch(`api/cloud/${action}`, {method: "POST"});
+  refreshStatus();
+}
+$("b-offline").onclick = () => { if (confirm("Cut the cloud link? The vendor app stops updating until you resume.")) post("offline"); };
+$("b-online").onclick = () => post("online");
+$("b-reconnect").onclick = () => post("reconnect");
+$("c-emul").onchange = (e) => post(e.target.checked ? "emulation-on" : "emulation-off");
+$("b-pause").onclick = () => {
+  paused = !paused;
+  if (!paused) { buffer.forEach((r) => ingest(r)); buffer = []; renderFeed(); }
+  $("b-pause").textContent = paused ? "Resume" : "Pause";
+};
+$("b-clear").onclick = () => { feed.length = 0; renderFeed(); };
+$("f-dir").onchange = renderFeed;
+$("f-text").oninput = renderFeed;
+$("feed").onclick = (e) => {
+  const el = e.target.closest(".pl"); if (!el) return;
+  const open = el.classList.toggle("open");
+  if (open) { el.dataset.short = el.textContent; el.textContent = el.dataset.full; }
+  else el.textContent = el.dataset.short;
+};
+
+refreshStatus(); refreshLogs(); start();
+setInterval(refreshStatus, 3000);
+setInterval(refreshLogs, 60000);
+</script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+# Heat pump cloud proxy. See README.md. No image build needed: the stock
+# Python image runs proxy.py from this folder.
+services:
+  heatpump-proxy:
+    image: python:3.12-alpine
+    container_name: heatpump-proxy
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "-u", "/app/proxy.py"]
+    ports:
+      - "1883:1883"   # plain MQTT from the heat pump module
+      - "8883:8883"   # MQTT over TLS from the heat pump module
+      - "8099:8099"   # web UI (http://heatpump.nas.lan via Caddy)
+    environment:
+      - TZ=Europe/Amsterdam
+      - LOG_LEVEL=INFO          # DEBUG logs every packet
+      - MIRROR_HOST=heatpump-mosquitto
+      - MIRROR_PREFIX=heatpump
+      - STATS_INTERVAL=60
+      - LOG_KEEP_DAYS=90
+    volumes:
+      - /volume1/docker/heatpump-proxy/proxy.py:/app/proxy.py:ro
+      - /volume1/docker/heatpump-proxy/web:/app/web:ro
+      - /volume1/docker/heatpump-proxy/certs:/certs:ro
+      - /volume1/docker/heatpump-proxy/data:/data   # traffic-YYYY-MM-DD.jsonl
+    depends_on:
+      - heatpump-mosquitto
+
+  # Live copy of all heat pump <-> cloud messages plus proxy status:
+  #   mosquitto_sub -h nas.lan -p 1884 -v -t 'heatpump/#'
+  heatpump-mosquitto:
+    image: eclipse-mosquitto:2.0.20
+    container_name: heatpump-mosquitto
+    restart: unless-stopped
+    ports:
+      - "1884:1883"
+    volumes:
+      - /volume1/docker/heatpump-proxy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro

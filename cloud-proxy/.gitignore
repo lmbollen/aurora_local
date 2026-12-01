@@ -1,0 +1,4 @@
+# Generated at first start by entrypoint.sh; never commit
+certs/
+# Local test scratch (certs + traffic logs)
+test/tmp/

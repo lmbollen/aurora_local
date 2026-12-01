@@ -406,6 +406,12 @@ The protocol, field meanings and the evidence behind them are in
 material). The `analysis/` folder contains the research scripts and replay
 checks.
 
+[`cloud-proxy/`](cloud-proxy/README.md) is an optional, separate relay server
+(Docker) that sits between the Wi-Fi module and the vendor cloud. It mirrors
+all MQTT traffic to a local broker and web UI, and keeps the module streaming
+by answering in the cloud's place when the cloud is unreachable. It is not
+part of the Home Assistant integration.
+
 Development uses [Nix](https://nixos.org) for tools and
 [uv](https://docs.astral.sh/uv/) for Python packages, both pinned
 (`flake.lock`, `uv.lock`):

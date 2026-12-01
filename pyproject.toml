@@ -66,3 +66,5 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # One-off research scripts: terse style is fine there
 "analysis/*" = ["E702", "E731", "B007", "B905"]
+# Cloud proxy test scripts: same terse style
+"cloud-proxy/test/*" = ["E401", "E701", "E702"]
