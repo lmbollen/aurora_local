@@ -67,6 +67,14 @@ dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; ma
 dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 .empty { color: var(--muted); padding: 10px 0; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.badge.new { color: var(--warn); background: var(--warn-bg); }
+.formats { max-height: 560px; overflow: auto; }
+.formats tr.is-new td { background: var(--warn-bg); }
+.formats td.keys { max-width: 0; width: 38%; }
+.formats .diff { font-size: 12px; color: var(--muted); }
+.formats .diff b { color: var(--ok); } .formats .diff s { color: var(--bad); }
+a.pill { text-decoration: none; }
 </style>
 </head>
 <body>
@@ -76,6 +84,7 @@ a { color: var(--accent); }
     <span id="pill-module" class="pill">Module …</span>
     <span id="pill-cloud" class="pill">Cloud …</span>
     <span id="pill-live" class="pill warn">Live feed connecting</span>
+    <a id="pill-formats" class="pill" href="#formats">Formats …</a>
   </div>
 </header>
 
@@ -143,6 +152,30 @@ a { color: var(--accent); }
     </div>
   </section>
 
+  <section class="panel" id="formats">
+    <h2>Message formats</h2>
+    <div class="filters">
+      <select id="ff-dir">
+        <option value="">Both directions</option>
+        <option value="up">Module → cloud</option>
+        <option value="down">Cloud → module</option>
+      </select>
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="ff-new"> Only new</label>
+      <input id="ff-text" type="search" placeholder="Filter topic, method or field (e.g. onoff1)">
+      <button id="b-ackall">Mark all reviewed</button>
+    </div>
+    <div class="formats feed">
+      <table>
+        <thead><tr><th></th><th>Dir</th><th>Topic / method</th><th>Fields (click for example)</th><th>Count</th><th>First / last seen</th><th>Note</th><th></th></tr></thead>
+        <tbody id="ftable"></tbody>
+      </table>
+    </div>
+    <p class="hint">A format is the direction, topic, method, envelope and the set of <span class="mono">params</span> fields
+      with their types; values are ignored. Formats in the traffic logs when the catalogue was first built count as known.
+      A new one is flagged here, in Events, in the proxy log and on <span class="mono">heatpump/proxy/new_format</span>,
+      with the fields it adds or lacks compared with the most similar known format.</p>
+  </section>
+
   <section class="panel">
     <h2>Traffic logs</h2>
     <table><thead><tr><th>File</th><th>Size</th></tr></thead><tbody id="logs"></tbody></table>
@@ -199,6 +232,58 @@ async function refreshStatus() {
   }
 }
 
+let formats = [];
+const fkeys = (e) => (e.shape.params || []).map((k) => k.endsWith(":int") ? k.slice(0, -4) : k);
+async function refreshFormats() {
+  try {
+    const f = await (await fetch("api/formats")).json();
+    formats = f.formats;
+    setPill($("pill-formats"), f.new ? "warn" : "ok", f.new ? `${f.new} new format${f.new > 1 ? "s" : ""}` : `${f.known} formats`);
+    renderFormats();
+  } catch (e) {}
+}
+function renderFormats() {
+  const dir = $("ff-dir").value, onlyNew = $("ff-new").checked, q = $("ff-text").value.toLowerCase();
+  const rows = formats.filter((e) => (!dir || e.shape.dir === dir) && (!onlyNew || e.new)
+    && (!q || JSON.stringify(e.shape).toLowerCase().includes(q)));
+  $("ftable").innerHTML = rows.length ? rows.map((e) => {
+    const s = e.shape, c = e.closest;
+    const diff = c && e.new ? `<div class="diff">vs ${esc(c.id)}: ${c.added.map((k) => `<b>+${esc(k)}</b>`).join(" ")} ${c.removed.map((k) => `<s>${esc(k)}</s>`).join(" ")}${c.envelope ? " envelope differs" : ""}</div>` : "";
+    const ex = `first: ${e.example_first}\n\nlast:  ${e.example_last}\n\nenvelope: ${(s.envelope || []).join(" ")}`;
+    return `<tr class="${e.new ? "is-new" : ""}"><td>${e.new ? '<span class="badge new">NEW</span>' : ""}</td>`
+      + `<td><span class="dir ${s.dir}">${s.dir === "up" ? "▲ up" : "▼ down"}</span></td>`
+      + `<td class="mono">${esc(s.topic.replace("/<pk>/<dk>/", ""))}<br>${esc(s.method || s.kind)}</td>`
+      + `<td class="keys"><div class="pl mono" data-full="${esc(ex)}">${esc(fkeys(e).join(" ") || "–")}</div>${diff}</td>`
+      + `<td class="mono">${e.count.toLocaleString()}</td>`
+      + `<td class="mono">${fmtTime(e.first_seen)}<br>${fmtTime(e.last_seen)}</td>`
+      + `<td><span class="ev">${esc(e.note)}</span></td>`
+      + `<td><button data-id="${e.id}" data-act="${e.new ? "ack" : "unack"}">${e.new ? "Reviewed" : "Flag"}</button> `
+      + `<button data-id="${e.id}" data-act="note">Note</button></td></tr>`;
+  }).join("") : `<tr><td colspan="8" class="empty">No formats</td></tr>`;
+}
+async function reviewFormat(id, act, body) {
+  await fetch(`api/formats/${id}/${act}`, {method: "POST", body: body ?? ""});
+  refreshFormats();
+}
+$("ftable").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (b) {
+    if (b.dataset.act === "note") {
+      const cur = formats.find((f) => f.id === b.dataset.id)?.note ?? "";
+      const note = prompt("Note for this format (e.g. what it does)", cur);
+      if (note !== null) reviewFormat(b.dataset.id, "note", note);
+    } else reviewFormat(b.dataset.id, b.dataset.act);
+    return;
+  }
+  const el = e.target.closest(".pl"); if (!el) return;
+  const open = el.classList.toggle("open");
+  if (open) { el.dataset.short = el.textContent; el.textContent = el.dataset.full; }
+  else el.textContent = el.dataset.short;
+};
+$("b-ackall").onclick = () => { if (confirm("Mark every format as reviewed?")) reviewFormat("all", "ack"); };
+["ff-dir", "ff-new"].forEach((id) => $(id).onchange = renderFormats);
+$("ff-text").oninput = renderFormats;
+
 async function refreshLogs() {
   try {
     const files = await (await fetch("api/logs")).json();
@@ -240,6 +325,10 @@ function eventText(r) {
   if (r.event === "cloud") return r.state === "online" ? "Cloud connected, relaying" : "Cloud lost, proxy answering the module";
   if (r.event === "connect") return `Module connected (${r.client_id}, ${r.tls ? "TLS" : "plain"}, ${r.protocol})`;
   if (r.event === "disconnect") return `Module disconnected (${r.peer})`;
+  if (r.event === "format") {
+    const c = r.closest, d = c ? ` (${[...c.added.map((k) => "+" + k.split(":")[0]), ...c.removed.map((k) => "−" + k.split(":")[0])].join(" ") || "envelope changed"})` : "";
+    return `New message format ${r.dir === "up" ? "▲" : "▼"} ${r.topic.replace("/<pk>/<dk>/", "")} ${r.method || r.kind}${d}`;
+  }
   if (r.event === "control") return ({force_offline: "Offline mode forced from web UI", resume_cloud: "Cloud resumed from web UI",
     emulation_on: "Cloud reply emulation switched on", emulation_off: "Cloud reply emulation switched off"})[r.action] || r.action;
   return r.event;
@@ -255,7 +344,7 @@ function ingest(r, render = true) {
     feed.push(r); if (feed.length > 5000) feed.splice(0, feed.length - 5000);
   } else {
     events.push(r);
-    if (render) { renderEvents(); refreshStatus(); }
+    if (render) { renderEvents(); refreshStatus(); if (r.event === "format") refreshFormats(); }
   }
 }
 
@@ -297,7 +386,8 @@ $("feed").onclick = (e) => {
   else el.textContent = el.dataset.short;
 };
 
-refreshStatus(); refreshLogs(); start();
+refreshStatus(); refreshLogs(); refreshFormats(); start();
+setInterval(refreshFormats, 60000);
 setInterval(refreshStatus, 3000);
 setInterval(refreshLogs, 60000);
 </script>

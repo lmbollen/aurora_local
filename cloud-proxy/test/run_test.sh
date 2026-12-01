@@ -33,6 +33,9 @@ sleep 4;  echo "== web UI: status";  curl -s localhost:18099/api/status | python
 echo "== web UI: resume";  curl -s -X POST localhost:18099/api/cloud/online; echo
 sleep 3;  echo "== cloud -> module after resume"; pub hello-after-resume
 echo "== web UI checks: index $(curl -s -o /dev/null -w %{http_code} localhost:18099/) logs $(curl -s localhost:18099/api/logs) recent $(curl -s 'localhost:18099/api/recent?n=3' | head -c 150)"
+FID=$(curl -s localhost:18099/api/formats | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["formats"][0]["id"])')
+echo "== formats: $(curl -s localhost:18099/api/formats | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["known"],"known",d["new"],"new:",[(f["shape"]["dir"],f["shape"]["topic"],f["count"]) for f in d["formats"]])')"
+echo "== format note+ack: $(curl -s -X POST --data-binary 'test note' localhost:18099/api/formats/$FID/note) $(curl -s -X POST localhost:18099/api/formats/all/ack) bad: $(curl -s -o /dev/null -w %{http_code} -X POST localhost:18099/api/formats/nope/ack) $(curl -s -o /dev/null -w %{http_code} localhost:18099/api/formats/$FID/ack)"
 echo "== SSE sample:"; timeout 3 curl -sN localhost:18099/api/events | head -3
 echo "== bad paths: $(curl -s -o /dev/null -w %{http_code} localhost:18099/api/logs/..%2Fetc%2Fpasswd) $(curl -s -o /dev/null -w %{http_code} localhost:18099/api/cloud/offline)"
 docker wait hp-module >/dev/null

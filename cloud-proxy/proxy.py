@@ -22,6 +22,7 @@ Standard library only.
 import asyncio
 import collections
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -507,6 +508,203 @@ def payload_field(payload: bytes) -> dict:
         return {"payload_hex": payload.hex()}
 
 
+# --------------------------------------------------------------------------
+# Message format catalogue
+# --------------------------------------------------------------------------
+
+def _jtype(v) -> str:
+    if isinstance(v, bool):
+        return "bool"
+    return {int: "int", float: "float", str: "str", list: "list", dict: "dict"}.get(type(v), "null")
+
+
+def topic_shape(topic: str) -> str:
+    """Vendor topics are /<productKey>/<deviceKey>/...; keep only the generic part."""
+    parts = topic.split("/")
+    if len(parts) >= 4 and parts[0] == "":
+        parts[1], parts[2] = "<pk>", "<dk>"
+    return "/".join(parts)
+
+
+def message_shape(direction: str, topic: str, payload: bytes) -> dict:
+    """What identifies a message format: everything except the values."""
+    shape = {"dir": direction, "topic": topic_shape(topic)}
+    try:
+        d = json.loads(payload)
+    except (ValueError, UnicodeDecodeError):
+        try:
+            payload.decode("utf-8")
+            shape["kind"] = "text"
+        except UnicodeDecodeError:
+            shape["kind"] = "binary"
+        return shape
+    if not isinstance(d, dict):
+        shape["kind"] = "json-" + _jtype(d)
+        return shape
+    shape["kind"] = "json"
+    shape["method"] = d.get("method")
+    shape["envelope"] = [f"{k}:{_jtype(v)}" for k, v in d.items()]  # order matters: the vendor's is fixed
+    if isinstance(d.get("params"), dict):
+        shape["params"] = sorted(f"{k}:{_jtype(v)}" for k, v in d["params"].items())
+    return shape
+
+
+class FormatCatalog:
+    """Every distinct message format seen, saved to LOG_DIR/formats.json.
+
+    A format not seen before is flagged as new until it is marked reviewed
+    in the web UI. On first start the catalogue is filled from the existing
+    traffic logs, and those formats count as already known.
+    """
+
+    EXAMPLE_MAX = 4000
+
+    def __init__(self):
+        self.formats = {}   # id -> entry
+        self.dirty = False
+
+    def _path(self):
+        return os.path.join(LOG_DIR, "formats.json") if LOG_DIR else None
+
+    @staticmethod
+    def shape_id(shape: dict) -> str:
+        return hashlib.sha1(json.dumps(shape, sort_keys=True).encode()).hexdigest()[:10]
+
+    def load(self):
+        path = self._path()
+        if not path:
+            return
+        if os.path.exists(path):
+            try:
+                with open(path) as f:
+                    self.formats = {e["id"]: e for e in json.load(f)["formats"]}
+                log.info("message formats: %d known (%d new)", len(self.formats), self.new_count())
+            except (OSError, ValueError, KeyError) as e:
+                log.warning("could not read %s (%s); starting an empty catalogue", path, e)
+            return
+        self.bootstrap()
+
+    def bootstrap(self):
+        """Build the baseline from the traffic logs already on disk."""
+        if not os.path.isdir(LOG_DIR):
+            return
+        t0, n = time.monotonic(), 0
+        for name in sorted(os.listdir(LOG_DIR)):
+            if not LOG_NAME.match(name):
+                continue
+            try:
+                with open(os.path.join(LOG_DIR, name), encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        try:
+                            rec = json.loads(line)
+                        except ValueError:
+                            continue
+                        if rec.get("event") != "publish" or rec.get("emulated"):
+                            continue
+                        pl = (rec["payload"].encode() if "payload" in rec
+                              else bytes.fromhex(rec.get("payload_hex", "")))
+                        self.observe(rec.get("dir", "?"), rec.get("topic", ""), pl, ts=rec.get("ts"), live=False)
+                        n += 1
+            except OSError as e:
+                log.warning("format bootstrap: %s: %s", name, e)
+        self.save()
+        log.info("message formats: baseline of %d formats from %d logged messages (%.1fs)",
+                 len(self.formats), n, time.monotonic() - t0)
+
+    def save(self):
+        path = self._path()
+        if not path:
+            return
+        try:
+            os.makedirs(LOG_DIR, exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"version": 1, "formats": list(self.formats.values())}, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, path)
+            self.dirty = False
+        except OSError as e:
+            log.warning("could not save %s: %s", path, e)
+
+    def new_count(self) -> int:
+        return sum(1 for e in self.formats.values() if e.get("new"))
+
+    def _closest(self, shape: dict):
+        """The most similar known format (same direction, topic and method) and how this one differs."""
+        mine = set(shape.get("params", []))
+        best, best_score = None, -1.0
+        for e in self.formats.values():
+            s = e["shape"]
+            if (s["dir"], s["topic"], s.get("method")) != (shape["dir"], shape["topic"], shape.get("method")):
+                continue
+            theirs = set(s.get("params", []))
+            score = len(mine & theirs) / (len(mine | theirs) or 1)
+            if score > best_score:
+                best, best_score = e, score
+        if not best:
+            return None
+        theirs = set(best["shape"].get("params", []))
+        diff = {"id": best["id"], "added": sorted(mine - theirs), "removed": sorted(theirs - mine)}
+        if best["shape"].get("envelope") != shape.get("envelope"):
+            diff["envelope"] = best["shape"].get("envelope")
+        return diff
+
+    def observe(self, direction: str, topic: str, payload: bytes, ts: str = None, live: bool = True):
+        """Count a message; returns the new entry if its format was not known."""
+        shape = message_shape(direction, topic, payload)
+        fid = self.shape_id(shape)
+        ts = ts or datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
+        example = payload.decode("utf-8", errors="replace")[:self.EXAMPLE_MAX]
+        e = self.formats.get(fid)
+        if e:
+            e["count"] += 1
+            e["last_seen"] = ts
+            e["example_last"] = example
+            self.dirty = True
+            return None
+        e = {"id": fid, "shape": shape, "count": 1, "first_seen": ts, "last_seen": ts,
+             "new": live, "note": "", "source": "live" if live else "logs",
+             "closest": self._closest(shape) if live else None,
+             "example_first": example, "example_last": example}
+        self.formats[fid] = e
+        self.dirty = True
+        if live:
+            self.announce(e)
+        return e
+
+    def announce(self, e: dict):
+        s, c = e["shape"], e["closest"]
+        detail = ""
+        if c:
+            added, removed = ",".join(c["added"]) or "none", ",".join(c["removed"]) or "none"
+            detail = f" (vs {c['id']}: +{added} -{removed})"
+        log.warning("NEW message format %s: %s %s %s%s", e["id"], s["dir"], s["topic"], s.get("method") or s["kind"], detail)
+        traffic.write("format", id=e["id"], dir=s["dir"], topic=s["topic"], method=s.get("method"),
+                      kind=s["kind"], params=s.get("params"), closest=c)
+        if MIRROR_HOST:
+            asyncio.ensure_future(mirror.publish(f"{MIRROR_PREFIX}/proxy/new_format",
+                                                 json.dumps({k: e[k] for k in ("id", "shape", "first_seen", "closest",
+                                                                               "example_first")}).encode(),
+                                                 retain=False))
+        self.save()
+
+    def review(self, fid: str, action: str, note: str = None) -> dict:
+        targets = list(self.formats.values()) if fid == "all" else [self.formats[fid]]  # KeyError -> 404
+        for e in targets:
+            if action == "ack":
+                e["new"] = False
+            elif action == "unack":
+                e["new"] = True
+            elif action == "note":
+                e["note"] = (note or "").strip()[:500]
+            else:
+                raise KeyError(action)
+        self.save()
+        return {"ok": True, "updated": len(targets), "new": self.new_count()}
+
+
+catalog = FormatCatalog()
+
+
 class Stats:
     def __init__(self):
         self.started = time.time()
@@ -559,6 +757,8 @@ stats = Stats()
 async def stats_publisher():
     while True:
         await asyncio.sleep(STATS_INTERVAL)
+        if catalog.dirty:
+            catalog.save()  # counts and last-seen times; new formats are saved at once
         snap = stats.snapshot()
         await mirror.publish(f"{MIRROR_PREFIX}/proxy/stats", json.dumps(snap).encode())
         log.info("stats: cloud=%s module=%s up=%d down=%d faked_acks=%d",
@@ -758,6 +958,10 @@ class Session:
         stats.last[direction] = time.time()
         traffic.write("publish", dir=direction, topic=t, qos=qos, retain=bool(flags & 1),
                       cloud=stats.cloud, **payload_field(payload))
+        try:
+            catalog.observe(direction, t, payload)
+        except Exception as e:  # never let bookkeeping break the relay
+            log.warning("format catalogue: %s", e)
         log.debug("%s: %s %s %r", self.peer, direction, t, payload[:200])
         if MIRROR_HOST:
             asyncio.ensure_future(mirror.publish(f"{MIRROR_PREFIX}/{direction}/{t.lstrip('/')}", payload))
@@ -891,6 +1095,8 @@ def status_payload() -> dict:
     } for s in SESSIONS]
     snap["mirror"] = f"{MIRROR_HOST}:{MIRROR_PORT}" if MIRROR_HOST else None
     snap["log_dir"] = LOG_DIR or None
+    snap["formats_known"] = len(catalog.formats)
+    snap["formats_new"] = catalog.new_count()
     return snap
 
 
@@ -970,6 +1176,22 @@ async def http_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWrite
                     respond(200, {"ok": True, "message": control(path.rsplit("/", 1)[1])})
                 except KeyError:
                     respond(404, {"error": "unknown action"})
+        elif method == "GET" and path == "/api/formats":
+            fs = sorted(catalog.formats.values(), key=lambda e: e["first_seen"], reverse=True)
+            respond(200, {"known": len(fs), "new": catalog.new_count(), "formats": fs})
+        elif path.startswith("/api/formats/"):
+            # POST /api/formats/<id|all>/<ack|unack|note>; a note is the request body (plain text)
+            parts = path.split("/")
+            if method != "POST" or len(parts) != 5:
+                respond(405 if method != "POST" else 404, {"error": "use POST /api/formats/<id>/<action>"})
+            else:
+                m = re.search(rb"(?i)\r\ncontent-length:\s*(\d+)", head)
+                n = min(int(m.group(1)), 2000) if m else 0
+                body = (await reader.readexactly(n)).decode("utf-8", errors="replace") if n else ""
+                try:
+                    respond(200, catalog.review(parts[3], parts[4], body))
+                except KeyError:
+                    respond(404, {"error": "unknown format or action"})
         elif method == "GET" and path == "/api/logs":
             files = []
             if LOG_DIR and os.path.isdir(LOG_DIR):
@@ -1007,6 +1229,7 @@ def _bytes_reader(data: bytes) -> asyncio.StreamReader:
 
 async def main():
     servers = []
+    catalog.load()
 
     async def plain(r, w):
         await Session(r, w, tls=False).run()

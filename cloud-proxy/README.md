@@ -57,9 +57,34 @@ To undo, delete the Pi-hole record. The module then goes straight to the cloud a
 
 There is no authentication: keep port 8099 on your LAN.
 
+## Message formats
+
+The proxy keeps a catalogue of every message format it has seen in
+`data/formats.json`, and flags formats it hasn't seen before.
+
+- A **format** is the direction, the topic (with the product and device key
+  replaced by `<pk>`/`<dk>`), the `method`, the envelope keys in order with
+  their types, and the set of `params` keys with their types. Values are
+  ignored. So a new field, a new command such as `onoff1`, or a value
+  changing type (`1` vs `"1"`) is a new format.
+- On the first start the catalogue is built from the traffic logs already
+  in `data/`; those formats count as known. Messages the proxy itself sent
+  (emulated replies) are left out.
+- A new format is marked **NEW** in the web UI's *Message formats* panel,
+  and is added to the event timeline, logged as a warning, written to the
+  traffic log as a `format` event and published on
+  `heatpump/proxy/new_format`. Each new format also lists the fields it
+  adds or lacks compared with the most similar known format.
+- In the panel, click a row's fields to see the first and latest example,
+  mark formats reviewed, flag them again, and add a note (e.g. "zone 1
+  on/off").
+
+`formats.json` contains your device key in the examples; don't publish it.
+
 The same data is available as an HTTP API: `GET /api/status`, `/api/recent?n=`,
-`/api/events` (Server-Sent Events) and `/api/logs[/name]`, plus
-`POST /api/cloud/{offline,online,reconnect}`.
+`/api/events` (Server-Sent Events), `/api/logs[/name]` and `/api/formats`, plus
+`POST /api/cloud/{offline,online,reconnect}` and
+`POST /api/formats/<id|all>/{ack,unack,note}` (a note is the request body).
 
 ## Monitoring with MQTT / Home Assistant
 
@@ -71,6 +96,7 @@ The bundled Mosquitto on port 1884 receives:
 | `heatpump/down/<topic>` | every message the cloud sends to the module (retained) |
 | `heatpump/proxy/cloud` | `online` / `offline` (retained) |
 | `heatpump/proxy/stats` | JSON stats every `STATS_INTERVAL` seconds (retained) |
+| `heatpump/proxy/new_format` | JSON description of each newly discovered message format |
 
 ## Settings (environment)
 
@@ -90,6 +116,7 @@ The bundled Mosquitto on port 1884 receives:
 `test/run_test.sh [plain|tls]` runs a fake cloud, the proxy and a fake module
 in local Docker. It pauses, kills and restores the cloud, uses the web
 controls, and checks that the module never misses an answer.
+`python3 test/test_formats.py` tests the format catalogue (no Docker).
 
 ## Open questions
 
