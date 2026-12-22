@@ -152,9 +152,9 @@ twin sensor named "(reported)" under *Diagnostic*.
 | Electrical power | Power the heat pump uses now, in W |
 | Heat output | Heat it delivers now, in W (corrected) |
 | COP | Heat output ÷ electrical power right now (corrected). Only while the compressor runs; *unknown* in standby (below 150 W) and while the compressor speeds up or slows down, when the two readings don't line up. Negative during a defrost, when heat is taken out of the water |
-| COP today | Heat ÷ electricity since midnight, in kWh: the real efficiency of the day, including defrosts, start-ups and standby. Attributes: the day's kWh, and yesterday's COP and kWh. Its daily statistic is exactly each finished day's COP (see below) |
+| COP today | Heat ÷ electricity since midnight, in kWh: the real efficiency of the day, including defrosts, start-ups and standby. Attributes: the day's kWh, the minutes without data (left out of the COP), and yesterday's COP and kWh. Its daily statistic is exactly each finished day's COP (see below) |
 | Electricity consumed | The heat pump's own lifetime electricity counter, kWh |
-| Heat produced since install (corrected) | Heat delivered, kWh (corrected), counted by this integration from its first start. A defrost takes heat back out of the water, so it can go down a little then. It doesn't count while Home Assistant is off |
+| Heat produced since install (corrected) | Heat delivered, kWh (corrected), counted by this integration from its first start. A defrost takes heat back out of the water, so it can go down a little then. It doesn't count while no data comes in (see [Missing data](#missing-data)) |
 | Compressor frequency, Compressor run time | Compressor speed (Hz) and total running time |
 | Water flow | Water flow measured by the heat pump's controller, m³/h in 0.1 steps; it reads 0 below about 0.4 m³/h (on the development unit 0.7–1.1 while running, 0.4–0.5 when the floor's mixing valves throttle during a hot boost) |
 | Voltage | Mains voltage |
@@ -170,7 +170,24 @@ Don't average the instant **COP** for this: it is unknown at times
 (standby, start-ups) and weighs a minute at 15 Hz like one at 90 Hz, which
 on the development unit read 6–11 % too high. For a season, divide the
 change of **Heat produced since install (corrected)** by that of
-**Electricity consumed**.
+**Electricity consumed**; periods without data make that too low (see below).
+
+### Missing data
+
+When the heat pump, its Wi-Fi module, the network or Home Assistant is off,
+measurements are missing. **Time without data today** (Diagnostic) shows how
+many minutes, counting interruptions longer than 5 minutes; its attributes
+give the number of them and the last one's times. Each one is also logged.
+What it means for the numbers:
+
+- **COP today** leaves these periods out, both heat and electricity, so it
+  is the COP of the time that was measured.
+- **Heat produced since install (corrected)** misses the heat of these
+  periods. **Electricity consumed** doesn't: it is the heat pump's own
+  counter, which catches up afterwards (in the hour the data returns). So
+  heat divided by electricity comes out too low over a period with
+  interruptions.
+- Averages of temperatures, power and COP only cover the time with data.
 
 **On/off states**
 
@@ -193,7 +210,8 @@ are used in manual mode; changing one switches calibration to manual.
 - the "(reported)" twins, including **Heat produced, lifetime (reported)**:
   the heat pump's own lifetime heat counter, which counts from installation
   and is uncorrected, so it is much higher than the integration's counter;
-- **Temperature calibration offset**, **Connection**, **Receiving data** and
+- **Temperature calibration offset**, **Time without data today**,
+  **Connection**, **Receiving data** and
   the **Reconnect now** button;
 - **Installer parameters**: the number of installer (E2) parameters the
   heat pump reported; the values are in its attributes (P1, P2, …) for

@@ -122,3 +122,57 @@ class FaultTracker:
         """Codes to remember across a restart: the live ones once seen,
         otherwise those restored at start (so a short run can't lose them)."""
         return list(self.codes) if self.codes is not None else list(self._restored)
+
+
+MAX_GAP_SECONDS = 300      # bursts come every ~91 s; a longer pause is downtime
+KEEP_GAPS_SECONDS = 2 * 86400
+
+
+class DowntimeTracker:
+    """Periods without measurements: heat pump or module off, network down,
+    or nobody listening (the last burst is saved, so restarts count too).
+
+    Averages and energy integrated from the readings miss these periods.
+    """
+
+    def __init__(self, max_gap: float = MAX_GAP_SECONDS) -> None:
+        self.max_gap = max_gap
+        self.last_burst: float | None = None      # epoch seconds, like all times here
+        self.gaps: list[tuple[float, float]] = []  # finished ones, oldest first
+
+    def burst(self, now: float) -> tuple[float, float] | None:
+        """Feed the time of a burst. Returns the gap it ended, if any."""
+        last, self.last_burst = self.last_burst, now
+        self.gaps = [gap for gap in self.gaps if now - gap[1] < KEEP_GAPS_SECONDS]
+        if last is None or now - last <= self.max_gap:
+            return None
+        self.gaps.append((last, now))
+        return last, now
+
+    def current(self, now: float) -> tuple[float, float] | None:
+        """The gap going on now, if any."""
+        if self.last_burst is None or now - self.last_burst <= self.max_gap:
+            return None
+        return self.last_burst, now
+
+    def between(self, start: float, now: float) -> list[tuple[float, float]]:
+        """The gaps since `start`, each cut off at `start`."""
+        ongoing = self.current(now)
+        return [(max(a, start), b) for a, b in [*self.gaps, *([ongoing] if ongoing else [])] if b > start]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"last_burst": self.last_burst, "gaps": self.gaps}
+
+    def load(self, data: Any, now: float) -> None:
+        """Restore; anything damaged or in the future is left out."""
+        def valid(value: Any) -> bool:
+            return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value <= now
+
+        if not isinstance(data, dict):
+            return
+        if valid(data.get("last_burst")):
+            self.last_burst = float(data["last_burst"])
+        gaps = data.get("gaps")
+        if isinstance(gaps, list):
+            self.gaps = [(float(g[0]), float(g[1])) for g in gaps
+                         if isinstance(g, (list, tuple)) and len(g) == 2 and all(map(valid, g)) and g[0] < g[1]]

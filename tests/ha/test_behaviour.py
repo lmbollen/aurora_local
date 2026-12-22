@@ -314,6 +314,34 @@ async def test_defrost_heat_and_cop_today(hass: HomeAssistant) -> None:
 
 
 
+async def test_time_without_data_is_reported(hass: HomeAssistant, freezer, caplog) -> None:
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    freezer.move_to("2026-12-07 22:58:00+00:00")  # 23:58 local
+    entry = await _setup(hass)
+    c = entry.runtime_data
+    assert _state(hass, "downtime_today").state == "unknown"
+    _feed(entry, BURST)
+    freezer.move_to("2026-12-07 23:10:00+00:00")  # 00:10 the next day, still nothing
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    state = _state(hass, "downtime_today")
+    assert state.state == "10" and state.attributes["last_interruption_end"] is None
+
+    # A restart during the interruption doesn't hide it
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    freezer.move_to("2026-12-07 23:20:00+00:00")
+    _feed(entry, BURST)
+    freezer.tick(91)
+    _feed(entry, BURST)
+    await hass.async_block_till_done()
+    state = _state(hass, "downtime_today")
+    assert state.state == "20" and state.attributes["interruptions"] == 1
+    assert state.attributes["last_interruption_start"] == "2026-12-08T00:00:00+01:00"
+    assert state.attributes["last_interruption_end"] == "2026-12-08T00:20:00+01:00"
+    assert _state(hass, "cop_today").attributes["minutes_without_data"] == 20
+    assert "No heat pump measurements from 2026-12-07 23:58 to 2026-12-08 00:20 (22 minutes)" in caplog.text
+
+
 async def test_finished_day_cop_written_to_statistics(hass: HomeAssistant) -> None:
     """Every hour of the finished local day gets the day's COP (official import API)."""
     from homeassistant.util import dt as dt_util
