@@ -65,6 +65,10 @@ integration was connected.
 
 **With HACS** (recommended)
 
+[![Open Aurora Local in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=lmbollen&repository=aurora_local&category=integration)
+
+Use the button and download, then restart Home Assistant. Or by hand:
+
 1. HACS → ⋮ → **Custom repositories** → add
    `https://github.com/lmbollen/aurora_local` with category **Integration**.
 2. Search for **Aurora Local** in HACS and download it.
