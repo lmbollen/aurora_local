@@ -47,6 +47,7 @@ from .pyauroralocal import (
     AdlarClient,
     AdlarState,
     BurstProcessor,
+    DowntimeTracker,
     FaultTracker,
     RawLogger,
 )
@@ -111,6 +112,7 @@ class AdlarCoordinator(DataUpdateCoordinator[AdlarState]):
         self._unsub_flush: Any = None
         self.processor = BurstProcessor()  # calibration, calibrated heat, low flow
         self.daily = DailyEnergy()  # heat and electricity per local day (COP today)
+        self.downtime = DowntimeTracker()
         self._daily_pending: tuple[str, float, float] | None = None  # day to write to statistics
         self._daily_write: Any = None
         self._low_flow_was_active = False
@@ -190,6 +192,7 @@ class AdlarCoordinator(DataUpdateCoordinator[AdlarState]):
             self.history_version = 0
         self.migrations = {m for m in stored.get("migrations", []) if isinstance(m, str)}
         self.daily.load(stored.get("daily"))
+        self.downtime.load(stored.get("downtime"), time.time())
         pending = stored.get("daily_pending")
         if (isinstance(pending, list) and len(pending) == 3 and isinstance(pending[0], str)
                 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in pending[1:])):
@@ -283,6 +286,10 @@ class AdlarCoordinator(DataUpdateCoordinator[AdlarState]):
         self._check_low_flow()
         return self.client.state
 
+    def downtime_today(self) -> list[tuple[float, float]]:
+        """Periods since midnight without measurements."""
+        return self.downtime.between(dt_util.start_of_local_day().timestamp(), time.time())
+
     # -- persistence -----------------------------------------------------
 
     def _store_data(self) -> dict[str, Any]:
@@ -297,6 +304,7 @@ class AdlarCoordinator(DataUpdateCoordinator[AdlarState]):
             "history_version": self.history_version,
             "migrations": sorted(self.migrations),
             "daily": self.daily.to_dict(),
+            "downtime": self.downtime.to_dict(),
             "daily_pending": list(self._daily_pending) if self._daily_pending else None,
         }
 
@@ -489,6 +497,9 @@ class AdlarCoordinator(DataUpdateCoordinator[AdlarState]):
         if done is not None:
             self._daily_pending = done
             self._schedule_daily_write()
+        if gap := self.downtime.burst(now):
+            _LOGGER.warning("No heat pump measurements from %s to %s (%d minutes)",
+                            _local(gap[0]), _local(gap[1]), round((gap[1] - gap[0]) / 60))
         self._check_faults(state)
         self._check_low_flow()
         self._check_offline()

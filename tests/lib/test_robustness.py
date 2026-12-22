@@ -9,7 +9,15 @@ import socket
 from pathlib import Path
 
 import pytest
-from pyauroralocal import AdlarClient, AdlarState, BurstProcessor, FaultTracker, RawLogger, StreamParser
+from pyauroralocal import (
+    AdlarClient,
+    AdlarState,
+    BurstProcessor,
+    DowntimeTracker,
+    FaultTracker,
+    RawLogger,
+    StreamParser,
+)
 from pyauroralocal import fields as F
 from pyauroralocal.client import _is_private_ipv4
 
@@ -61,6 +69,49 @@ def test_deep_nesting_is_ignored() -> None:
     state = AdlarState()
     state.apply({"method": "m", "params": params})  # no RecursionError
     assert state.values == {}
+
+
+# -- freshness -----------------------------------------------------------------
+
+def test_keepalive_alone_does_not_count_as_fresh() -> None:
+    state = AdlarState()
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "fixtime": 1}})
+    assert state.last_update is None and state.values["fixtime"] == 1  # stored, not fresh
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "temp_in": 351}})
+    measured = state.last_update
+    assert measured is not None
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "fixtime": 1}})
+    assert state.last_update == measured  # a keep-alive doesn't extend freshness
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "E2_1_10": "1:2;2:5;"}})
+    assert state.last_update is not None and state.last_update >= measured
+
+
+# -- downtime ------------------------------------------------------------------
+
+def test_downtime_tracker() -> None:
+    t = DowntimeTracker()
+    assert t.current(1000) is None and t.between(0, 1000) == []
+    assert t.burst(1000) is None and t.burst(1091) is None  # the normal pace
+    assert t.current(1391) is None and t.current(1392) == (1091, 1392)
+    assert t.burst(2000) == (1091, 2000)
+    assert t.between(0, 2100) == [(1091, 2000)] and t.between(1500, 2100) == [(1500, 2000)]
+    assert t.between(2000, 2100) == []
+    assert t.between(0, 3000) == [(1091, 2000), (2000, 3000)]  # with the one going on
+
+    restored = DowntimeTracker()
+    restored.load(json.loads(json.dumps(t.to_dict())), now=3000)
+    assert restored.last_burst == 2000 and restored.gaps == t.gaps
+    restored.burst(2000 + 3 * 86400)
+    assert restored.gaps == [(2000, 2000 + 3 * 86400)]  # old ones are dropped
+
+
+@pytest.mark.parametrize("data", [
+    None, [], {"last_burst": "x", "gaps": 3}, {"last_burst": 9e9, "gaps": [[1], [5, 2], ["a", "b"], [1, 9e9], None]},
+])
+def test_downtime_tracker_ignores_damaged_storage(data: object) -> None:
+    t = DowntimeTracker()
+    t.load(data, now=1000)
+    assert t.last_burst is None and t.gaps == []
 
 
 # -- faults ------------------------------------------------------------------

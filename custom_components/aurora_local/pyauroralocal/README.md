@@ -90,7 +90,7 @@ I/O; run them in an executor from async code.
 | `discovery` | `probe` a host, `find_module` on a subnet by device key |
 | `fields` | Meaning and scaling of the fields: temperatures, power, heat, COP, faults, ... |
 | `calibration` | `Calibration` of the water temperature sensors, `EnergyIntegrator` |
-| `monitoring` | `LowFlowTracker`, `FaultTracker` |
+| `monitoring` | `LowFlowTracker`, `FaultTracker`, `DowntimeTracker` |
 | `processor` | `BurstProcessor`: one burst → corrected values; used live, on replay and for history |
 | `archive` | `RawLogger`: archive of every message as received, with replay |
 | `history` | Hourly history rebuilt from the archive |

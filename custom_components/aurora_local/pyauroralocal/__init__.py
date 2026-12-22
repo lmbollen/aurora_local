@@ -13,7 +13,7 @@ Modules:
     discovery    probe a host, search a network for modules
     fields       meaning of the fields (temperatures, power, faults, ...)
     calibration  temperature sensor calibration, energy integration
-    monitoring   low-flow and fault tracking
+    monitoring   low-flow, fault and downtime tracking
     processor    one burst -> corrected values (BurstProcessor)
     archive      raw data archive (RawLogger)
     history      hourly history rebuilt from the archive
@@ -27,11 +27,11 @@ from .calibration import CAL_AUTO, CAL_MANUAL, CAL_MIN_SAMPLES, Calibration, Ene
 from .client import STALE_AFTER, STATUSES, AdlarClient
 from .discovery import find_module, network_candidates, probe, scan, subnet_candidates
 from .framing import StreamParser
-from .monitoring import FaultChange, FaultTracker, LowFlowTracker
+from .monitoring import DowntimeTracker, FaultChange, FaultTracker, LowFlowTracker
 from .processor import BurstProcessor
 from .state import AdlarState, to_signed16
 
-__version__ = "0.8.8"
+__version__ = "0.8.9"
 
 __all__ = [
     "CAL_AUTO",
@@ -43,6 +43,7 @@ __all__ = [
     "AdlarState",
     "BurstProcessor",
     "Calibration",
+    "DowntimeTracker",
     "EnergyIntegrator",
     "FaultChange",
     "FaultTracker",

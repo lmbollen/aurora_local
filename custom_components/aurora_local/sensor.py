@@ -69,6 +69,10 @@ class AdlarSensorDescription(SensorEntityDescription):
 PARALLEL_UPDATES = 0  # push data; nothing to throttle
 
 
+def _downtime_minutes(c: AdlarCoordinator) -> int:
+    return round(sum(end - start for start, end in c.downtime_today()) / 60)
+
+
 def _cal(c: AdlarCoordinator, key: str) -> float | None:
     """Calibrated value of the latest burst (temp_in, temp_out, delta_t, heat, cop)."""
     return c.corrected.get(key)
@@ -216,6 +220,7 @@ SENSORS: tuple[AdlarSensorDescription, ...] = (
             "day": c.daily.day,
             "heat_kwh": round(c.daily.heat_kwh, 2),
             "electricity_kwh": round(c.daily.elec_kwh, 2),
+            "minutes_without_data": _downtime_minutes(c),  # not in this COP
             "yesterday": energy_cop(c.daily.previous[1], c.daily.previous[2]) if c.daily.previous else None,
             "yesterday_heat_kwh": round(c.daily.previous[1], 2) if c.daily.previous else None,
             "yesterday_electricity_kwh": round(c.daily.previous[2], 2) if c.daily.previous else None,
@@ -499,6 +504,43 @@ class AdlarTableSensor(AdlarEntity, SensorEntity):
         return {"parameters": {f"P{k}": v for k, v in sorted(table.items())}}
 
 
+class AdlarDowntimeSensor(AdlarEntity, SensorEntity):
+    """How long measurements were missing today; also counts while they are."""
+
+    _attr_name = "Time without data today"
+    _attr_icon = "mdi:lan-disconnect"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: AdlarCoordinator) -> None:
+        super().__init__(coordinator, "downtime_today")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> int | None:
+        if self.coordinator.downtime.last_burst is None:
+            return None
+        return _downtime_minutes(self.coordinator)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        def iso(ts: float) -> str:
+            return dt_util.as_local(dt_util.utc_from_timestamp(int(ts))).isoformat()
+
+        gaps = self.coordinator.downtime_today()
+        ongoing = self.coordinator.downtime.current(time.time()) is not None
+        return {
+            "interruptions": len(gaps),
+            "last_interruption_start": iso(gaps[-1][0]) if gaps else None,
+            "last_interruption_end": iso(gaps[-1][1]) if gaps and not ongoing else None,
+        }
+
+
 class AdlarConnectionSensor(AdlarEntity, SensorEntity):
     """Connection state of the local link, with retry details."""
 
@@ -556,7 +598,11 @@ async def async_setup_entry(
         if new:
             async_add_entities(AdlarTableSensor(coordinator, t) for t in sorted(new))
 
-    async_add_entities([*(AdlarSensor(coordinator, d) for d in SENSORS), AdlarConnectionSensor(coordinator)])
+    async_add_entities([
+        *(AdlarSensor(coordinator, d) for d in SENSORS),
+        AdlarDowntimeSensor(coordinator),
+        AdlarConnectionSensor(coordinator),
+    ])
 
     # A field that now has a named sensor no longer gets a generic entity;
     # remove the generic one an older version created, so it doesn't linger
