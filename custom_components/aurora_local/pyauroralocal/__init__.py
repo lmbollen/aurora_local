@@ -31,7 +31,7 @@ from .monitoring import DowntimeTracker, FaultChange, FaultTracker, LowFlowTrack
 from .processor import BurstProcessor
 from .state import AdlarState, to_signed16
 
-__version__ = "0.8.8"
+__version__ = "0.8.9"
 
 __all__ = [
     "CAL_AUTO",
