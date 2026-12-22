@@ -123,6 +123,68 @@ async def find_module(
     return None
 
 
+async def scan(
+    candidates: list[str],
+    port: int = 8899,
+    connect_timeout: float = SCAN_CONNECT_TIMEOUT,
+    listen_timeout: float = LISTEN_TIMEOUT,
+    parallel: int = SCAN_PARALLEL,
+) -> dict[str, str]:
+    """Every module among `candidates`: {host: device key}.
+
+    Same two steps as find_module (which hosts accept a connection on `port`,
+    then listen on each until a message names its device key), but it waits
+    for all of them instead of stopping at a match. Only listens.
+    """
+    sem = asyncio.Semaphore(parallel)
+
+    async def is_open(host: str) -> str | None:
+        async with sem:
+            try:
+                _, w = await asyncio.wait_for(asyncio.open_connection(host, port), connect_timeout)
+            except (TimeoutError, OSError):
+                return None
+            w.close()
+            return host
+
+    open_hosts = [h for h in await asyncio.gather(*(is_open(h) for h in candidates)) if h]
+
+    async def key_of(host: str) -> tuple[str, str] | None:
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), connect_timeout)
+        except (TimeoutError, OSError):
+            return None
+        try:
+            found = await _first_identity(reader, listen_timeout)
+        except (TimeoutError, OSError):
+            return None
+        finally:
+            writer.close()
+        return (host, found[0]) if found else None
+
+    found = await asyncio.gather(*(key_of(h) for h in open_hosts))
+    return dict(f for f in found if f)
+
+
+MAX_SCAN_HOSTS = 1022  # a /22; larger networks are searched as the /24 around our address
+
+
+def network_candidates(address: str, prefix: int) -> list[str]:
+    """Addresses to search on the network `address`/`prefix` (IPv4), without
+    `address` itself. Networks larger than a /22 are limited to the /24 around
+    `address`; loopback and link-local networks give []."""
+    try:
+        ip = ipaddress.IPv4Address(address)
+    except ValueError:
+        return []
+    if ip.is_loopback or ip.is_link_local:
+        return []
+    net = ipaddress.ip_network(f"{address}/{prefix}", strict=False)
+    if net.num_addresses - 2 > MAX_SCAN_HOSTS:
+        net = ipaddress.ip_network(f"{address}/24", strict=False)
+    return [str(h) for h in net.hosts() if h != ip]
+
+
 def subnet_candidates(host: str) -> list[str]:
     """All addresses in the /24 around `host` (IPv4 only; [] for a hostname)."""
     try:

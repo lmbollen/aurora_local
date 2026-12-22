@@ -59,6 +59,15 @@ async def main():
     assert await lib.discovery.find_module("NOPE", lib.discovery.subnet_candidates("127.0.0.5"), PORT,
                                connect_timeout=0.3, listen_timeout=1) is None
     print("2 unknown key: OK  None")
+    found = await lib.discovery.scan(lib.discovery.subnet_candidates("127.0.0.5"), PORT, connect_timeout=0.3, listen_timeout=3)
+    assert found == {"127.0.0.7": "AABBCCDDEEFF", "127.0.0.9": "BBBBBBBBBBBB"}, found
+    print(f"2b scan: OK  {found}")
+    nc = lib.discovery.network_candidates
+    assert len(nc("192.168.1.20", 24)) == 253 and "192.168.1.20" not in nc("192.168.1.20", 24)
+    assert len(nc("10.1.2.3", 8)) == 253 and nc("10.1.2.3", 8)[0] == "10.1.2.1"   # too large: the /24 around us
+    assert len(nc("172.16.5.9", 22)) == 1021
+    assert nc("127.0.0.1", 8) == [] and nc("169.254.3.4", 16) == [] and nc("fe80::1", 64) == []
+    print("2c network_candidates: OK")
 
     # client: configured at a dead address, rediscovers after 2 failures
     moves = []

@@ -3,10 +3,11 @@
     "step": {
       "user": {
         "title": "Adlar Castra heat pump",
-        "description": "An earlier version of this integration (adlar_castra) is installed. Take it over, or add another heat pump.",
+        "description": "How should Home Assistant find the heat pump's HF-LPT270 Wi-Fi module? Searching and setup only listen; nothing is ever sent to the heat pump.",
         "menu_options": {
-          "migrate": "Take over the adlar_castra installation",
-          "manual": "Add a heat pump"
+          "discover": "Search the network",
+          "manual": "Enter the IP address",
+          "migrate": "Take over the adlar_castra installation (an earlier version of this integration)"
         }
       },
       "manual": {
@@ -36,6 +37,24 @@
           "host": "New IP address of the Wi-Fi module.",
           "port": "Leave at 8899 unless you know the module uses another port."
         }
+      },
+      "pick": {
+        "title": "Heat pump found",
+        "description": "Choose the heat pump's Wi-Fi module. It will be found again automatically if its address changes (you can switch to a fixed address under Configure → Connection).",
+        "data": {
+          "host": "Module"
+        },
+        "data_description": {
+          "host": "IP address and device key of each module that answered on port 8899."
+        }
+      },
+      "none_found": {
+        "title": "No heat pump found",
+        "description": "No new heat pump module answered on port 8899 in Home Assistant's networks ({configured} found are already set up). The module may be on another network, or another program may be connected to it (it accepts only a few connections).",
+        "menu_options": {
+          "discover": "Search again",
+          "manual": "Enter the IP address"
+        }
       }
     },
     "error": {
@@ -47,20 +66,55 @@
       "reconfigure_successful": "Address updated.",
       "wrong_device": "That address belongs to a different heat pump (device key doesn't match).",
       "nothing_to_migrate": "There is no adlar_castra installation left to take over."
+    },
+    "progress": {
+      "scan": "Searching Home Assistant's networks for the heat pump's Wi-Fi module on port 8899. This only listens and takes up to 2 minutes (the module reports about every 1½ minutes)."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Options",
-        "description": "Notifications appear in the sidebar's bell when the heat pump goes offline, reports a fault or has low water flow (the binary sensors and events work either way). The subnet search looks for the module on port 8899 of the other addresses in its /24 range after repeated failures (at most every 10 minutes); it only listens, but other devices using port 8899 may notice it. Saved raw data (in the aurora_local_raw folder, about 0.5 MB per day) is needed to rebuild history and for the first calibration.",
+        "title": "Configure",
+        "menu_options": {
+          "connection": "Connection: how the heat pump is found",
+          "settings": "Settings: notifications and raw data"
+        }
+      },
+      "connection": {
+        "title": "Connection",
+        "description": "Currently connected to {host}. Searching and connecting only listen; nothing is sent to the heat pump.",
+        "data": {
+          "address_mode": "How to find the heat pump",
+          "host": "IP address",
+          "port": "Port"
+        },
+        "data_description": {
+          "address_mode": "Automatic searches now and again whenever the module stops answering (at most every 10 minutes, port 8899 on Home Assistant's networks; other devices using that port may notice). Fixed uses the address below only.",
+          "host": "Only for a fixed address. A DHCP reservation in your router keeps it from changing.",
+          "port": "Leave at 8899 unless you know the module uses another port."
+        }
+      },
+      "settings": {
+        "title": "Settings",
+        "description": "Notifications appear in the sidebar's bell when the heat pump goes offline, reports a fault or has low water flow (the binary sensors and events work either way). Saved raw data (in the aurora_local_raw folder, about 0.5 MB per day) is needed to rebuild history and for the first calibration.",
         "data": {
           "notify": "Show notifications",
-          "scan_subnet": "Search the network when the module's address changes",
           "raw_log": "Save raw data",
           "retention_days": "Days to keep raw data (1-3650)"
         }
       }
+    },
+    "progress": {
+      "search": "Searching Home Assistant's networks for this heat pump's Wi-Fi module (by its device key). This only listens and takes up to 2 minutes."
+    },
+    "error": {
+      "cannot_connect": "Could not connect, or the module closed the connection. Check the IP address and port, and close other programs connected to the module (it accepts only a few connections).",
+      "no_data": "Connected, but the heat pump sent no data within 2 minutes.",
+      "wrong_device": "That address belongs to a different heat pump (device key doesn't match).",
+      "host_required": "Enter the IP address for a fixed address."
+    },
+    "abort": {
+      "not_found": "This heat pump was not found on Home Assistant's networks; the connection was not changed. Check that the module is powered and on the same network, or choose a fixed address."
     }
   },
   "issues": {
@@ -103,6 +157,14 @@
           "name": "Heat pump",
           "description": "Only this heat pump (default: all)."
         }
+      }
+    }
+  },
+  "selector": {
+    "address_mode": {
+      "options": {
+        "auto": "Automatic: search the network for this heat pump",
+        "manual": "Fixed IP address"
       }
     }
   }
