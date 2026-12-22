@@ -11,6 +11,9 @@ import time
 from typing import Any
 
 IDENTITY_KEYS = {"deviceKey", "productKey"}
+# Sent about once a minute between bursts, also when the controller sends no
+# measurements: stored, but doesn't count as fresh data.
+KEEPALIVE_KEYS = {"fixtime"}
 # The device key becomes a config-entry unique id and a folder name, so only
 # plain alphanumeric keys are accepted (the real one is 12 hex digits).
 DEVICE_KEY_RE = re.compile(r"^[A-Za-z0-9]{4,32}$")
@@ -117,6 +120,7 @@ class AdlarState:
         new_keys: set[str] = set()
         new_tables: set[str] = set()
         had_values = False
+        fresh = False
         if "instantpower" in params:
             # instantpower closes the measurement part of each ~91 s burst
             self.bursts += 1
@@ -144,7 +148,7 @@ class AdlarState:
                 for idx, item in parse_table(value).items():
                     if idx in table or len(table) < MAX_TABLE_ENTRIES:
                         table[idx] = item
-                had_values = True
+                had_values = fresh = True
                 continue
             if key not in self.values:
                 if len(self.values) >= MAX_FIELDS:
@@ -154,12 +158,13 @@ class AdlarState:
                 value = value[:MAX_VALUE_LENGTH]
             self.values[key] = normalize(value)
             had_values = True
-        if had_values:
+            fresh = fresh or key not in KEEPALIVE_KEYS
+        if fresh:
             self.last_update = time.monotonic()
         return had_values, new_keys, new_tables
 
     def age(self) -> float | None:
-        """Seconds since the last update with values, or None if none yet."""
+        """Seconds since the last update with measurements, or None if none yet."""
         if self.last_update is None:
             return None
         return time.monotonic() - self.last_update

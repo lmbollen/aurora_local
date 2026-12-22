@@ -63,6 +63,21 @@ def test_deep_nesting_is_ignored() -> None:
     assert state.values == {}
 
 
+# -- freshness -----------------------------------------------------------------
+
+def test_keepalive_alone_does_not_count_as_fresh() -> None:
+    state = AdlarState()
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "fixtime": 1}})
+    assert state.last_update is None and state.values["fixtime"] == 1  # stored, not fresh
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "temp_in": 351}})
+    measured = state.last_update
+    assert measured is not None
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "fixtime": 1}})
+    assert state.last_update == measured  # a keep-alive doesn't extend freshness
+    state.apply({"method": "thing.property.post", "params": {"deviceKey": KEY, "E2_1_10": "1:2;2:5;"}})
+    assert state.last_update is not None and state.last_update >= measured
+
+
 # -- faults ------------------------------------------------------------------
 
 def test_fault_memory_survives_a_run_without_data() -> None:
